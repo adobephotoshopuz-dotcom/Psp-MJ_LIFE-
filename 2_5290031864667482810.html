@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>PSP Emulyator</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{width:100%;height:100%;overflow:hidden;background:#000;color:#fff;font-family:system-ui,sans-serif;user-select:none;-webkit-user-select:none}
+#wrap{position:fixed;inset:0}
+#game{width:100%;height:100%}
+.ejs_virtualGamepad_parent{display:none!important}
+#home{position:absolute;inset:0;overflow-y:auto;background:#0a1022;padding:20px;z-index:10}
+.box{max-width:440px;margin:auto;display:flex;flex-direction:column;gap:10px}
+h1{text-align:center;font-size:22px}
+p{font-size:13px;color:#aab;text-align:center;line-height:1.5}
+.row{display:flex;justify-content:space-between;align-items:center;font-size:14px;gap:10px}
+.row select,.row input{width:55%}
+select{background:#24304f;color:#fff;border:0;border-radius:8px;padding:8px}
+.big{display:block;width:100%;padding:13px;border:0;border-radius:12px;background:#2f7bff;color:#fff;font-size:15px;text-align:center}
+#pad{position:fixed;inset:0;z-index:100000;pointer-events:none;display:none;--o:.55;--s:1}
+.c{position:absolute;pointer-events:auto;touch-action:none;opacity:var(--o);display:flex;align-items:center;justify-content:center;font-weight:700;background:#282828cc;border:2px solid #ddd;border-radius:50%;width:calc(54px*var(--s));height:calc(54px*var(--s));font-size:calc(22px*var(--s))}
+.c.on{background:#2f7bff}
+.pill{border-radius:18px;height:32px;width:auto;padding:0 12px;font-size:12px}
+.area{width:calc(130px*var(--s));height:calc(130px*var(--s))}
+.knob{width:42%;height:42%;border-radius:50%;background:#ddd;pointer-events:none}
+#dpad{border-radius:16px}
+#dpad::before{content:"✛";font-size:calc(100px*var(--s));font-weight:400;position:absolute}
+#dpad .knob{display:none}
+</style>
+</head>
+<body>
+<div id="wrap"><div id="game"></div></div>
+<div id="home"><div class="box">
+  <h1>🎮 PSP Emulyator</h1>
+  <label class="row">Grafika<select id="res">
+    <option value="480x272">Tez (asl 1x)</option><option value="960x544" selected>Tiniq (2x)</option><option value="1440x816">Juda tiniq (3x)</option></select></label>
+  <label class="row">Tekstura kuchaytirish<select id="tex"><option value="disabled">O'chiq</option><option>2x</option><option>3x</option></select></label>
+  <label class="row">Kadr tashlash<select id="skip"><option value="disabled">O'chiq</option><option>1</option><option>2</option></select></label>
+  <label class="row">Boshqaruv<select id="lay"><option value="1">1-variant: Joystik</option><option value="2">2-variant: Krestovina</option><option value="3">3-variant: Ikkalasi</option></select></label>
+  <label class="row">Tugma o'lchami<input id="size" type="range" min="70" max="140" value="100"></label>
+  <label class="row">Shaffoflik<input id="op" type="range" min="15" max="100" value="55"></label>
+  <label class="big">📂 O'yin tanlash (.iso .cso .pbp)<input id="file" type="file" hidden></label>
+  <p id="msg">O'yin tezligi 30 yoki 60 kadr (o'yinning o'ziga bog'liq). Kuchli telefon kerak.</p>
+</div></div>
+
+<div id="pad">
+  <div id="stick" class="c area"><div class="knob"></div></div>
+  <div id="dpad" class="c area"><div class="knob"></div></div>
+  <div class="c" data-k="9">△</div><div class="c" data-k="1">□</div><div class="c" data-k="8">○</div><div class="c" data-k="0">✕</div>
+  <div class="c pill" data-k="10">L</div><div class="c pill" data-k="11">R</div>
+  <div class="c pill" data-k="2">SELECT</div><div class="c pill" data-k="3">START</div>
+  <div class="c pill" id="layBtn">🎮 1</div><div class="c pill" id="full">⛶</div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const ids = ['res','tex','skip','lay','size','op'];
+for (const id of ids) {
+  try { const v = localStorage.getItem('psp-'+id); if (v) $('#'+id).value = v; } catch {}
+  $('#'+id).oninput = () => { try { localStorage.setItem('psp-'+id, $('#'+id).value); } catch {} };
+}
+
+/* ---- ko'p oqim uchun service worker ---- */
+(async () => {
+  if (window.crossOriginIsolated || !navigator.serviceWorker) return;
+  await navigator.serviceWorker.register('sw.js');
+  await navigator.serviceWorker.ready;
+  try {
+    if (!sessionStorage.getItem('reloaded')) { sessionStorage.setItem('reloaded','1'); location.reload(); }
+  } catch {}
+})().catch(e => $('#msg').textContent = 'Service worker xatosi: ' + e.message);
+
+/* ---- boshqaruv ---- */
+const held = new Set();
+function send(k, v) { window.EJS_emulator?.gameManager?.simulateInput(0, k, v); }
+function press(k, on, val = 1) {
+  if (on) { send(k, val); held.add(k); }
+  else if (held.delete(k)) send(k, 0);
+}
+function layout() {
+  const v = +$('#lay').value, s = $('#size').value / 100;
+  $('#pad').style.setProperty('--s', s); $('#pad').style.setProperty('--o', $('#op').value / 100);
+  $('#layBtn').textContent = '🎮 ' + v;
+  const set = (el, css) => { el.style.left = el.style.right = el.style.top = el.style.bottom = ''; Object.assign(el.style, css); };
+  const px = n => n + 'px';
+  $('#stick').style.display = v === 2 ? 'none' : 'flex';
+  $('#dpad').style.display = v === 1 ? 'none' : 'flex';
+  set($('#stick'), {left:px(16), bottom:px(20)});
+  set($('#dpad'), v === 3 ? {left:px(16), bottom:px(30 + 130*s)} : {left:px(16), bottom:px(20)});
+  if (v === 3) $('#dpad').style.transform = 'scale(.82)'; else $('#dpad').style.transform = '';
+  const d = 50*s, cx = 16 + d, cy = 20 + d;
+  set($('[data-k="0"]'), {right:px(cx), bottom:px(cy-d)});
+  set($('[data-k="9"]'), {right:px(cx), bottom:px(cy+d)});
+  set($('[data-k="8"]'), {right:px(cx-d), bottom:px(cy)});
+  set($('[data-k="1"]'), {right:px(cx+d), bottom:px(cy)});
+  set($('[data-k="10"]'), {left:px(16), top:px(8)});
+  set($('[data-k="11"]'), {right:px(66), top:px(8)});
+  set($('[data-k="2"]'), {left:'calc(50% - 90px)', bottom:px(6)});
+  set($('[data-k="3"]'), {left:'calc(50% + 10px)', bottom:px(6)});
+  set($('#layBtn'), {left:'calc(50% - 56px)', top:px(8)});
+  set($('#full'), {left:'calc(50% + 14px)', top:px(8)});
+}
+$$('[data-k]').forEach(el => {
+  const k = +el.dataset.k;
+  el.addEventListener('pointerdown', e => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('on'); press(k, true); navigator.vibrate?.(10); });
+  ['pointerup','pointercancel','lostpointercapture'].forEach(t => el.addEventListener(t, () => { el.classList.remove('on'); press(k, false); }));
+});
+/* keys: [o'ng, chap, past, yuqori] */
+function area(el, keys, analog) {
+  let id = null; const knob = el.querySelector('.knob');
+  const move = e => {
+    const r = el.getBoundingClientRect();
+    let x = (e.clientX - r.left)/r.width*2 - 1, y = (e.clientY - r.top)/r.height*2 - 1;
+    const n = Math.max(1, Math.hypot(x, y)); x /= n; y /= n;
+    [x, -x, y, -y].forEach((v, i) => analog
+      ? press(keys[i], v > .12, Math.round(0x7fff * Math.max(0, v)))
+      : press(keys[i], v > .3));
+    knob.style.transform = `translate(${x*r.width*.3}px,${y*r.height*.3}px)`;
+  };
+  el.addEventListener('pointerdown', e => { e.preventDefault(); id = e.pointerId; el.setPointerCapture(id); move(e); });
+  el.addEventListener('pointermove', e => { if (e.pointerId === id) move(e); });
+  ['pointerup','pointercancel','lostpointercapture'].forEach(t => el.addEventListener(t, () => { id = null; keys.forEach(k => press(k, false)); knob.style.transform = ''; }));
+}
+area($('#stick'), [16,17,18,19], true);
+area($('#dpad'), [7,6,5,4], false);
+$('#layBtn').addEventListener('pointerdown', e => {
+  e.preventDefault(); [...held].forEach(k => press(k, false));
+  $('#lay').value = $('#lay').value % 3 + 1; $('#lay').oninput(); layout();
+});
+async function fullscreen() {
+  try { await document.documentElement.requestFullscreen({navigationUI:'hide'}); await screen.orientation.lock('landscape'); } catch {}
+}
+$('#full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : fullscreen();
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+/* ---- emulyator ---- */
+$('#file').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  if (!window.crossOriginIsolated) return $('#msg').textContent = 'Sahifani bir marta yangilang va qayta tanlang.';
+  fullscreen();
+  const CDN = 'https://cdn.emulatorjs.org/4.2.3/data/';
+  Object.assign(window, {
+    EJS_player: '#game', EJS_core: 'psp', EJS_pathtodata: CDN, EJS_gameUrl: f,
+    EJS_gameName: f.name.replace(/\.[^.]+$/, ''), EJS_threads: true, EJS_startOnLoaded: true,
+    EJS_defaultOptions: {
+      ppsspp_internal_resolution: $('#res').value,
+      ppsspp_texture_scaling_level: $('#tex').value,
+      ppsspp_frameskip: $('#skip').value,
+    },
+  });
+  const s = document.createElement('script');
+  s.src = CDN + 'loader.js'; s.crossOrigin = 'anonymous';
+  s.onerror = () => $('#msg').textContent = 'Yadro yuklanmadi. Internetni tekshiring.';
+  document.body.appendChild(s);
+  $('#home').style.display = 'none'; $('#pad').style.display = 'block'; layout();
+};
+</script>
+</body>
+</html>
